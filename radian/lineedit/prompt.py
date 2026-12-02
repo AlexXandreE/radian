@@ -3,6 +3,7 @@ import os
 import selectors
 import threading
 from asyncio import get_running_loop
+from collections import deque
 from typing import cast
 
 from prompt_toolkit import PromptSession
@@ -155,6 +156,7 @@ class ModalPromptSession(PromptSession):
         self._inputhook = inputhook
         self.add_history = add_history
         self.search_no_duplicates = search_no_duplicates
+        self.pending_statements = deque()
         super().__init__(*args, **kwargs)
         self._backup_settings()
 
@@ -208,6 +210,15 @@ class ModalPromptSession(PromptSession):
         dyncond = self._dyncond
 
         def accept(buff) -> bool:
+            if self.current_mode.name == "r":
+                from ..r_input import split_statements
+
+                statements = split_statements(buff.document.text)
+                if len(statements) > 1:
+                    self.pending_statements.extend(statements)
+                    # Clear the edited block, then echo each statement only
+                    # when the R evaluation loop is ready to execute it.
+                    self.app.erase_when_done = True
             cast(Application[str], get_app()).exit(result=buff.document.text)
             return True  # Keep text, we call 'reset' later on.
 
@@ -314,9 +325,11 @@ class ModalPromptSession(PromptSession):
         if search_no_duplicates is not None:
             self.search_no_duplicates = search_no_duplicates
 
+        erase_when_done = self.app.erase_when_done
         try:
             result = super().prompt(inputhook=self._inputhook, **kwargs)
         finally:
+            self.app.erase_when_done = erase_when_done
             self.activate_mode(self.current_mode.name, force=True)
 
         if self.current_mode.callback:

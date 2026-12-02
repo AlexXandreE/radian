@@ -129,6 +129,25 @@ def create_read_console(session):
     interrupted = [False]
     _text_stored = ["", 0, False]  # text, startpos, sent_by_line
 
+    def queued_statement(message):
+        from prompt_toolkit.formatted_text import ANSI, PygmentsTokens
+        from prompt_toolkit.shortcuts import print_formatted_text
+        from pygments import lex
+        from .lexer import CustomSLexer
+
+        text = session.pending_statements.popleft()
+        if not TERMINAL_CURSOR_AT_BEGINNING[0]:
+            session.app.output.write_raw("\n")
+        print_formatted_text(
+            ANSI(message),
+            PygmentsTokens(list(lex(text, CustomSLexer(ensurenl=False, stripnl=False)))),
+            sep="",
+            style=session.style,
+            output=session.app.output,
+        )
+        TERMINAL_CURSOR_AT_BEGINNING[0] = True
+        return text
+
     def _read_console(message, add_history=1):
         app = session.app
 
@@ -137,6 +156,11 @@ def create_read_console(session):
             return native_prompt(app, message)
 
         session._prompt_message = message
+
+        # Do not feed queued code to readline(), browser(), or other nested
+        # prompts. Only the top-level R prompt consumes the next statement.
+        if message == settings.prompt and getattr(session, "pending_statements", None):
+            return queued_statement(message)
 
         if interrupted[0]:
             interrupted[0] = False
@@ -161,6 +185,8 @@ def create_read_console(session):
             except KeyboardInterrupt:
                 interrupted[0] = True
                 _text_stored[:] = ["", 0, False]
+                if hasattr(session, "pending_statements"):
+                    session.pending_statements.clear()
                 raise
 
             except Exception as e:
@@ -176,6 +202,8 @@ def create_read_console(session):
             if text is None and settings.insert_new_line and session.current_mode.insert_new_line:
                 app.output.write_raw("\n")
 
+        if message == settings.prompt and getattr(session, "pending_statements", None):
+            return queued_statement(message)
         return text
 
     def read_console(message, add_history):

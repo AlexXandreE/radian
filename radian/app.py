@@ -119,6 +119,9 @@ class RadianApplication:
         rchitect.def_callback(name="write_console_ex")(
             create_write_console_ex(self.session, radian_settings.stderr_format)
         )
+        # R resets the console after errors and interrupts. Discard the rest
+        # of the submission instead of executing it after a failed statement.
+        rchitect.def_callback(name="reset_console")(self.session.pending_statements.clear)
 
         load_custom_key_bindings(self.session)
 
